@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Visualisasi Kristal Tetragonal - Three.js</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', 'Poppins', 'Roboto', sans-serif;
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.8);
+            color: white;
+            padding: 12px 20px;
+            border-radius: 8px;
+            backdrop-filter: blur(8px);
+            pointer-events: none;
+            z-index: 10;
+            font-size: 14px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.3);
+            border-left: 5px solid #ff9800;
+            font-weight: 500;
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            background: rgba(30,30,40,0.9);
+            backdrop-filter: blur(10px);
+            padding: 15px 20px;
+            border-radius: 32px;
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            flex-wrap: wrap;
+            z-index: 20;
+            border: 1px solid rgba(255,255,255,0.2);
+            box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+            pointer-events: auto;
+            font-family: monospace;
+        }
+        button {
+            background: #1e2a3a;
+            border: none;
+            color: white;
+            padding: 8px 22px;
+            border-radius: 40px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.3);
+            border-bottom: 2px solid #ff9800;
+        }
+        button:hover {
+            background: #ff9800;
+            color: #1e2a3a;
+            transform: scale(1.02);
+            border-bottom-color: white;
+        }
+        .status {
+            background: #000000aa;
+            padding: 8px 18px;
+            border-radius: 40px;
+            font-weight: bold;
+            color: #ffaa66;
+            letter-spacing: 1px;
+        }
+        @media (max-width: 700px) {
+            button { padding: 6px 14px; font-size: 14px; }
+            .status { font-size: 12px; padding: 5px 12px; }
+            #info { font-size: 10px; top: 10px; left: 10px; }
+        }
+        .note {
+            position: absolute;
+            bottom: 12px;
+            right: 12px;
+            background: rgba(0,0,0,0.5);
+            color: #ccc;
+            font-size: 11px;
+            padding: 4px 8px;
+            border-radius: 8px;
+            pointer-events: none;
+            z-index: 10;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        🔬 <strong>Sistem Kristal Tetragonal</strong> | a = b ≠ c , α = β = γ = 90°<br>
+        📐 Rasio a : c = 1.0 : 1.8 (ditampilkan proporsional)
+    </div>
+    <div id="controls">
+        <button id="btnPrimitive">✨ Primitive (P) ✨</button>
+        <button id="btnBodyCentered">⚛️ Body-Centered (I) ⚛️</button>
+        <div class="status" id="latticeTypeLabel">Tipe: Primitive (P)</div>
+    </div>
+    <div class="note">
+        🖱️ Drag untuk rotasi | Klik kanan drag untuk pan | Scroll zoom
+    </div>
+
+    <!-- Import Three.js core dan addons -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.128.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.128.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        // --- Parameter kisi Tetragonal ---
+        const a = 1.8;      // panjang sumbu a dan b (visual scaling agar proporsional)
+        const c = 3.2;      // panjang sumbu c (agar sesuai rasio ~1:1.78, mirip a=1, c=1.8)
+        // Rasio yang digunakan: a=1.8, c=3.24 -> c/a = 1.8, agar proporsi terlihat jelas
+        
+        // Koordinat 8 sudut sel satuan (unit cell)
+        const corners = [
+            new THREE.Vector3(0, 0, 0),     // 0
+            new THREE.Vector3(a, 0, 0),     // 1
+            new THREE.Vector3(a, a, 0),     // 2
+            new THREE.Vector3(0, a, 0),     // 3
+            new THREE.Vector3(0, 0, c),     // 4
+            new THREE.Vector3(a, 0, c),     // 5
+            new THREE.Vector3(a, a, c),     // 6
+            new THREE.Vector3(0, a, c)      // 7
+        ];
+        
+        // Definisi edge / rusuk kubus
+        const edgesPairs = [
+            [0,1], [1,2], [2,3], [3,0], // bawah
+            [4,5], [5,6], [6,7], [7,4], // atas
+            [0,4], [1,5], [2,6], [3,7]  // vertikal
+        ];
+        
+        // --- Setup Scene, Cameras, Renderers ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050b1a); // gelap kebiruan
+        scene.fog = new THREE.FogExp2(0x050b1a, 0.012); // sedikit kabut untuk kedalaman
+        
+        // Kamera perspektif
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(5, 4, 6);
+        camera.lookAt(a/2, a/2, c/2);
+        
+        // WebGL Renderer
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true; // bayangan dramatis opsional
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+        
+        // CSS2 Renderer untuk label sumbu (teks halus)
+        const labelRenderer = new CSS2DRenderer();
+        labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        labelRenderer.domElement.style.position = 'absolute';
+        labelRenderer.domElement.style.top = '0px';
+        labelRenderer.domElement.style.left = '0px';
+        labelRenderer.domElement.style.pointerEvents = 'none';
+        document.body.appendChild(labelRenderer.domElement);
+        
+        // --- Controls (interaktif) ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;      // inertial motion
+        controls.dampingFactor = 0.05;
+        controls.rotateSpeed = 1.5;
+        controls.zoomSpeed = 1.2;
+        controls.panSpeed = 0.8;
+        controls.enableZoom = true;
+        controls.enablePan = true;
+        controls.target.set(a/2, a/2, c/2);
+        
+        // --- Pencahayaan agar atom terlihat metalik ---
+        // Ambient light
+        const ambientLight = new THREE.AmbientLight(0x404060);
+        scene.add(ambientLight);
+        // Directional light utama
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+        dirLight.position.set(2, 5, 3);
+        dirLight.castShadow = true;
+        dirLight.receiveShadow = false;
+        scene.add(dirLight);
+        // Fill light dari bawah & belakang
+        const fillLight = new THREE.PointLight(0x4466cc, 0.3);
+        fillLight.position.set(1, 2, 2);
+        scene.add(fillLight);
+        // Back rim light
+        const rimLight = new THREE.PointLight(0xffaa66, 0.4);
+        rimLight.position.set(-1, 1, -2);
+        scene.add(rimLight);
+        
+        // Optional: Grid helper di lantai (sumbu bawah)
+        const gridHelper = new THREE.GridHelper(6, 20, 0x88aaff, 0x335588);
+        gridHelper.position.y = -0.2;
+        gridHelper.material.transparent = true;
+        gridHelper.material.opacity = 0.35;
+        scene.add(gridHelper);
+        
+        // Sumbu koordinat sederhana (opsional, untuk orientasi)
+        const axesHelper = new THREE.AxesHelper(4);
+        axesHelper.material.transparent = true;
+        axesHelper.material.opacity = 0.2;
+        scene.add(axesHelper);
+        
+        // --- Fungsi untuk membuat CSS2D label sumbu a, b, c pada posisi tertentu ---
+        function makeLabel(text, position, color = '#ffaa77') {
+            const div = document.createElement('div');
+            div.textContent = text;
+            div.style.color = color;
+            div.style.fontSize = '20px';
+            div.style.fontWeight = 'bold';
+            div.style.textShadow = '1px 1px 0px black';
+            div.style.fontFamily = 'monospace';
+            div.style.background = 'rgba(0,0,0,0.5)';
+            div.style.padding = '2px 6px';
+            div.style.borderRadius = '20px';
+            div.style.borderLeft = `3px solid ${color}`;
+            div.style.backdropFilter = 'blur(4px)';
+            const label = new CSS2DObject(div);
+            label.position.copy(position);
+            return label;
+        }
+        
+        // Tambahkan label sumbu di ujung-ujung tertentu
+        const axisLabelA = makeLabel('a', new THREE.Vector3(a + 0.25, -0.2, -0.2), '#ff9966');
+        const axisLabelB = makeLabel('b', new THREE.Vector3(-0.2, a + 0.25, -0.2), '#ff9966');
+        const axisLabelC = makeLabel('c', new THREE.Vector3(-0.2, -0.2, c + 0.35), '#ff9966');
+        scene.add(axisLabelA);
+        scene.add(axisLabelB);
+        scene.add(axisLabelC);
+        
+        // Tambahkan label titik sudut (opsional, untuk edukasi) - bisa diaktifkan jika ingin
+        // Lebih rapi tidak ditambahkan agar tidak ramai
+        
+        // --- Kelompok utama yang akan di-update ketika toggle tipe kristal ---
+        let currentAtomsGroup = null;   // group untuk atom-atom (spheres)
+        let currentEdgesGroup = null;   // group untuk garis rusuk
+        
+        // Fungsi untuk membuat garis rusuk (edge) dari kisi, dengan gaya dashed atau solid namun di sini kita buat solid dengan garis cerah
+        function createEdges() {
+            const group = new THREE.Group();
+            const material = new THREE.LineBasicMaterial({ color: 0x7aaae0, linewidth: 2 });
+            // Three.js linewidth tidak konsisten di WebGL, tapi kita gunakan LineBasicMaterial + cylinder? biar simple pakai LineSegments
+            const points = [];
+            edgesPairs.forEach(edge => {
+                const p1 = corners[edge[0]];
+                const p2 = corners[edge[1]];
+                points.push(p1.clone(), p2.clone());
+            });
+            const geometry = new THREE.BufferGeometry().setFromPoints(points);
+            // Karena kita ingin setiap segmen independen, kita perlu LineSegments
+            const positions = [];
+            edgesPairs.forEach(edge => {
+                const v1 = corners[edge[0]];
+                const v2 = corners[edge[1]];
+                positions.push(v1.x, v1.y, v1.z);
+                positions.push(v2.x, v2.y, v2.z);
+            });
+            const geomSegments = new THREE.BufferGeometry();
+            geomSegments.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+            const lines = new THREE.LineSegments(geomSegments, new THREE.LineBasicMaterial({ color: 0x5a9eff, linewidth: 1 }));
+            // Karena linewidth tidak support di semua sistem, tapi tetap oke.
+            group.add(lines);
+            
+            // Tambahkan efek glow sedikit dengan menambah garis tipis kedua lebih terang? tidak perlu.
+            return group;
+        }
+        
+        // Fungsi membuat atom (spheres) berdasarkan tipe lattice (primitive / body-centered)
+        function createAtoms(latticeType) {
+            const group = new THREE.Group();
+            // Material untuk atom sudut: metalik biru
+            const cornerMaterial = new THREE.MeshStandardMaterial({
+                color: 0x3a86ff,
+                roughness: 0.3,
+                metalness: 0.7,
+                emissive: 0x001133,
+                emissiveIntensity: 0.2
+            });
+            // Material untuk atom pusat (hanya body centered): emas kemerahan
+            const centerMaterial = new THREE.MeshStandardMaterial({
+                color: 0xff6d3a,
+                roughness: 0.25,
+                metalness: 0.85,
+                emissive: 0x441100,
+                emissiveIntensity: 0.15
+            });
+            
+            const radius = 0.22;  // ukuran atom relatif terhadap jarak
+            
+            // 1. Tambahkan atom di 8 sudut
+            corners.forEach(pos => {
+                const sphere = new THREE.Mesh(new THREE.SphereGeometry(radius, 32, 24), cornerMaterial);
+                sphere.position.copy(pos);
+                group.add(sphere);
+            });
+            
+            // 2. Jika body-centered, tambahkan atom internal di (a/2, a/2, c/2)
+            if (latticeType === 'body-centered') {
+                const centerPos = new THREE.Vector3(a/2, a/2, c/2);
+                const centerSphere = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.05, 36, 28), centerMaterial);
+                centerSphere.position.copy(centerPos);
+                group.add(centerSphere);
+            }
+            
+            return group;
+        }
+        
+        // Tambahkan efek partikel kecil di sekitar (estetik) peningkatan visual
+        function addStarDust() {
+            const vertices = [];
+            for (let i = 0; i < 800; i++) {
+                const x = (Math.random() - 0.5) * 50;
+                const y = (Math.random() - 0.5) * 30;
+                const z = (Math.random() - 0.5) * 40;
+                vertices.push(x, y, z);
+            }
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices), 3));
+            const material = new THREE.PointsMaterial({ color: 0xaaccff, size: 0.05, transparent: true, opacity: 0.5 });
+            const stars = new THREE.Points(geometry, material);
+            scene.add(stars);
+        }
+        addStarDust();
+        
+        // Tambahkan "selubung" transparan tipis di sekitar sel satuan? Boleh untuk estetika, tapi tidak mengganggu.
+        function addWireframeOutline() {
+            // Membuat kotak wireframe yang melapisi batas sel satuan (opsional)
+            const boxWidth = a;
+            const boxHeight = a;
+            const boxDepth = c;
+            const boxGeometry = new THREE.BoxGeometry(boxWidth, boxHeight, boxDepth);
+            const edgesGeo = new THREE.EdgesGeometry(boxGeometry);
+            const wireframe = new THREE.LineSegments(edgesGeo, new THREE.LineBasicMaterial({ color: 0x44aaff, transparent: true, opacity: 0.25 }));
+            wireframe.position.set(a/2, a/2, c/2);
+            scene.add(wireframe);
+        }
+        addWireframeOutline();
+        
+        // --- Fungsi untuk mengganti tipe kisi dan update visual ---
+        let currentType = 'primitive';   // 'primitive' atau 'body-centered'
+        
+        function switchLatticeType(type) {
+            // Hapus group atom dan edges sebelumnya
+            if (currentAtomsGroup) scene.remove(currentAtomsGroup);
+            if (currentEdgesGroup) scene.remove(currentEdgesGroup);
+            
+            // Buat edge baru (garis selalu sama untuk kedua tipe, hanya atom berbeda)
+            const newEdges = createEdges();
+            currentEdgesGroup = newEdges;
+            scene.add(currentEdgesGroup);
+            
+            // Buat atom sesuai tipe
+            const newAtoms = createAtoms(type);
+            currentAtomsGroup = newAtoms;
+            scene.add(currentAtomsGroup);
+            
+            // Update label di UI
+            const labelDiv = document.getElementById('latticeTypeLabel');
+            if (type === 'primitive') {
+                labelDiv.innerHTML = '🔵 Tipe: Primitive (P) - 8 atom sudut';
+                labelDiv.style.color = '#aaf0ff';
+            } else {
+                labelDiv.innerHTML = '🔴 Tipe: Body-Centered (I) - 8 sudut + 1 pusat';
+                labelDiv.style.color = '#ffaa88';
+            }
+            currentType = type;
+        }
+        
+        // --- Inisialisasi pertama: Primitive ---
+        switchLatticeType('primitive');
+        
+        // --- Event Listener untuk tombol ---
+        document.getElementById('btnPrimitive').addEventListener('click', () => {
+            switchLatticeType('primitive');
+        });
+        document.getElementById('btnBodyCentered').addEventListener('click', () => {
+            switchLatticeType('body-centered');
+        });
+        
+        // --- Tambahan: Tampilkan judul 3D dengan CSS2D di tengah? tidak perlu, tapi menambah label parameter ---
+        const paramLabelDiv = document.createElement('div');
+        paramLabelDiv.textContent = '📐 a = b = 1.0 (skala) | c = 1.8 (rasio)';
+        paramLabelDiv.style.backgroundColor = '#111122cc';
+        paramLabelDiv.style.color = '#ddddff';
+        paramLabelDiv.style.padding = '4px 12px';
+        paramLabelDiv.style.borderRadius = '20px';
+        paramLabelDiv.style.fontSize = '12px';
+        paramLabelDiv.style.fontFamily = 'monospace';
+        paramLabelDiv.style.border = '1px solid #4488ff';
+        const paramLabel3D = new CSS2DObject(paramLabelDiv);
+        paramLabel3D.position.set(a + 0.5, -0.4, c/2);
+        scene.add(paramLabel3D);
+        
+        // Menambahkan label pada setiap sudut? Tidak perlu, namun tambahkan label titik pusat untuk body-centered saat di-hover? tidak perlu.
+        // Namun untuk mempercantik, buat garis-garis tipis yang menghubungkan bidang diagonal? Tidak wajib.
+        
+        // Tambahkan tiga bola cahaya di sekitar sumbu (dekorasi)
+        const ambientGlow = new THREE.PointLight(0x2266ff, 0.2);
+        ambientGlow.position.set(a/2, a/2, c/2);
+        scene.add(ambientGlow);
+        
+        // --- Animasi loop ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update(); // update interaksi
+            
+            // Rotasi ringan pada ambientGlow? optional
+            const time = Date.now() * 0.002;
+            ambientGlow.intensity = 0.2 + Math.sin(time) * 0.05;
+            
+            renderer.render(scene, camera);
+            labelRenderer.render(scene, camera);
+        }
+        
+        animate();
+        
+        // --- Responsif terhadap resize window ---
+        window.addEventListener('resize', onWindowResize, false);
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            labelRenderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Logging kecil di console
+        console.log('Visualisasi Kristal Tetragonal | Three.js aktif | Tipe awal: Primitive');
+        
+        // Tambahan: efek particle di sekitar atom saat body centered? Tidak, biar ringan.
+        // Tapi kita buat tutorial tooltip? tidak diperlukan.
+    </script>
+</body>
+</html>
